@@ -5,6 +5,8 @@ from typing import Any
 from typing import Sequence
 from errors import UserNotFoundError, UserEmailAlreadyExistsError
 from clients.postgres import get_pg_connection
+from repositories.outbox import OutboxPostgresStorage
+import settings
 
 
 
@@ -19,9 +21,25 @@ class UserPostgresStorage:
         '''
 
         async with get_pg_connection() as connection:
-            row = await connection.fetchrow(query, name, password, email)
-            if row is None:
-                raise UserEmailAlreadyExistsError()
+            # Семинар 5, Outbox: аккаунт и событие о регистрации пишутся в одной транзакции.
+            # Либо сохранятся оба, либо ни одного. В Kafka событие отправит jobs/outbox_relay.py.
+            async with connection.transaction():
+                row = await connection.fetchrow(query, name, password, email)
+                if row is None:
+                    raise UserEmailAlreadyExistsError()
+
+                await OutboxPostgresStorage().insert(
+                    connection,
+                    topic=settings.USERS_TOPIC,
+                    # Ключ определяет партицию: события одного пользователя идут по порядку.
+                    key=str(row['id']),
+                    payload={
+                        'type': 'user.registered',
+                        'user_id': row['id'],
+                        'email': row['email'],
+                        'name': row['name'],
+                    },
+                )
             return dict(row)
 
     async def delete(self, id: int) -> Mapping[str, Any]:
