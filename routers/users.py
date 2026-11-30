@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status, Response
 from typing import Sequence
 from pydantic import BaseModel
 from models.users import UserModel
@@ -8,6 +8,7 @@ from dependencies import (
     CurrentUserDepend,
 )
 from errors import UserNotFoundError, UserEmailAlreadyExistsError
+from clients.analytics import track_registration
 
 
 class CreateUserInDto(BaseModel):
@@ -31,14 +32,24 @@ async def get_many(user_service: UserServiceDepend) -> Sequence[UserModel]:
 
 
 @router.post('/', status_code=status.HTTP_201_CREATED)
-async def register(data: CreateUserInDto, user_service: UserServiceDepend) -> UserModel:
+async def register(
+    data: CreateUserInDto,
+    user_service: UserServiceDepend,
+    background_tasks: BackgroundTasks,
+) -> UserModel:
     try:
-        return await user_service.register(dict(data))
+        user = await user_service.register(dict(data))
     except UserEmailAlreadyExistsError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail='Пользователь с таким email уже существует',
         )
+
+    # TODO (семинар 5, задание 2): сейчас клиент ждёт аналитику ANALYTICS_DELAY_S секунд.
+    # Перенесите вызов в фон через background_tasks, чтобы ручка отвечала сразу.
+    await track_registration(user.id, user.email)
+
+    return user
 
 
 @router.get('/{user_id}')
