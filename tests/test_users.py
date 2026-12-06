@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 from main import app
 from http import HTTPStatus
 
+from clients.redis import get_redis_client
+
 pytestmark = pytest.mark.integration
 
 PASSWORD = 'qwerty'
@@ -66,6 +68,29 @@ def test_delete_user(
 
     get_user = app_client.get(f'/users/{deleted_user["id"]}')
     assert get_user.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize('name', ['Иванов И.И.'])
+@pytest.mark.parametrize('password', [PASSWORD])
+def test_user_cache_invalidation(app_client: TestClient, some_user: Mapping[str, Any]):
+    user_id = some_user['id']
+    cookies = {'x-user-id': str(user_id)}
+    key = f'user.{user_id}'
+
+    redis = get_redis_client()
+    portal = app_client.portal
+    assert portal is not None
+
+    assert app_client.get(f'/users/{user_id}').json()['is_active']
+    assert 18 * 3600 - 1 <= portal.call(redis.ttl, key) <= 30 * 3600
+
+    assert app_client.patch(f'/users/deactivate/{user_id}', cookies=cookies).status_code == HTTPStatus.OK
+    assert portal.call(redis.exists, key) == 0
+    assert not app_client.get(f'/users/{user_id}').json()['is_active']
+    assert portal.call(redis.exists, key) == 1
+
+    assert app_client.delete(f'/users/{user_id}', cookies=cookies).status_code == HTTPStatus.OK
+    assert portal.call(redis.exists, key) == 0
 
 
 @pytest.mark.parametrize('name', ['Иванов И.И.'])

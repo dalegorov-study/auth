@@ -1,3 +1,4 @@
+/* pgmigrate-encoding: utf-8 */
 -- Outbox: события пишутся в той же транзакции, что и данные.
 -- Отдельный процесс (jobs/outbox_relay.py) публикует их в Kafka и ставит published_at.
 CREATE TABLE IF NOT EXISTS public.outbox (

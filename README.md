@@ -96,7 +96,7 @@ dotenv run --no-override -- pgmigrate -d db info
 
 ## Тесты
 
-При активированном `.venv`, запущенных PostgreSQL, MongoDB и MinIO и применённых миграциях:
+Все тесты при активированном `.venv`, запущенных PostgreSQL, MongoDB, MinIO и Redis и применённых миграциях:
 
 ```sh
 python -m pytest
@@ -106,7 +106,13 @@ python -m pytest
 Запустить интеграционные тесты:
 
 ```sh
-python -m pytest -m integration
+pytest -m integration
+```
+
+Юнит-тесты репозитория подменяют оба стораджа и запускаются без контейнеров:
+
+```sh
+pytest -m "not integration"
 ```
 
 Тесты хранилища (`tests/test_postgres_storage.py`) учитывают существующих пользователей в БД.

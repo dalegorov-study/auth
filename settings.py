@@ -12,6 +12,9 @@ POSTGRES_DATABASE = os.environ['PGDATABASE']
 POSTGRES_USER = os.environ['PGUSER']
 POSTGRES_PASSWORD = os.environ['PGPASSWORD']
 
+REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
+REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
+
 MONGO_HOST = os.environ['MONGO_HOST']
 MONGO_PORT = int(os.environ['MONGO_PORT'])
 MONGO_DATABASE = os.environ['MONGO_DATABASE']
