@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # Сервис запускается локально (python main.py), а Prometheus — в Docker.
+  # host.docker.internal указывает на компьютер, где запущен Docker.
+  - job_name: app
+    static_configs:
+      - targets: ["host.docker.internal:8003"]
+
+  - job_name: dependency
+    static_configs:
+      - targets: ["dependency:8004"]
