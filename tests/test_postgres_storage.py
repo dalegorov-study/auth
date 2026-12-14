@@ -1,8 +1,10 @@
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from uuid import uuid4
 
 import pytest
 
+from clients.postgres import postgres_lifespan
 from errors import UserEmailAlreadyExistsError, UserNotFoundError
 from repositories.users import UserPostgresStorage
 
@@ -10,8 +12,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 
 @pytest.fixture
-def postgres_storage() -> UserPostgresStorage:
-    return UserPostgresStorage()
+async def postgres_storage() -> AsyncIterator[UserPostgresStorage]:
+    async with postgres_lifespan():
+        yield UserPostgresStorage()
 
 
 @pytest.fixture

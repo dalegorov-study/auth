@@ -96,7 +96,7 @@ dotenv run --no-override -- pgmigrate -d db info
 
 ## Тесты
 
-При активированном `.venv`, запущенных PostgreSQL, MongoDB и MinIO и применённых миграциях:
+Все тесты при активированном `.venv`, запущенных PostgreSQL, MongoDB, MinIO и Redis и применённых миграциях:
 
 ```sh
 python -m pytest
@@ -106,7 +106,13 @@ python -m pytest
 Запустить интеграционные тесты:
 
 ```sh
-python -m pytest -m integration
+pytest -m integration
+```
+
+Юнит-тесты репозитория подменяют оба стораджа и запускаются без контейнеров:
+
+```sh
+pytest -m "not integration"
 ```
 
 Тесты хранилища (`tests/test_postgres_storage.py`) учитывают существующих пользователей в БД.
@@ -211,3 +217,140 @@ docker compose down
 ```
 
 Данные PostgreSQL, MongoDB и MinIO в volumes сохраняются и будут доступны после следующего `docker compose up -d --wait`.
+
+## Семинар 5. Фоновые задачи
+
+Регистрация пользователя запускает три фоновых процесса:
+
+- аналитика после ответа клиенту (`BackgroundTasks`, задание 2);
+- событие `user.registered` пишется в таблицу `outbox` в одной транзакции с аккаунтом,
+  `jobs/outbox_relay.py` публикует его в Kafka (задание 3.1);
+- `jobs/consumer.py` читает топик и отправляет приветственное письмо (задания 3.2–3.4).
+
+Письма и аналитика фейковые: они пишутся в `logs/emails.jsonl` и `logs/analytics.jsonl`.
+Домен `@flaky.test` первые две попытки падает с временной ошибкой, `@fail.test` падает всегда.
+
+### Подготовка
+
+```sh
+python -m pip install -r requirements.txt
+docker compose up -d --wait
+sh docker/redpanda/create_topics.sh
+dotenv run --no-override -- pgmigrate -d db -t latest migrate
+python main.py
+```
+
+Kafka (Redpanda) доступна на `localhost:9092`, Redpanda Console на http://localhost:8080.
+Фоновые процессы запускаются в отдельных терминалах из корня проекта:
+
+```sh
+python -m jobs.outbox_relay
+python -m jobs.consumer
+```
+
+Сквозная проверка: `python check_jobs.py`.
+
+### Задание 1. Cron-мониторинг API
+
+Реализуйте `check` и `write_log` в `jobs/healthcheck.py` и поставьте скрипт в cron по примеру из `jobs/crontab.example`.
+
+Приёмка: в `logs/health.log` каждую минуту появляется строка с `latency_ms`.
+Если остановить сервис, в строке будут `"ok": false` и текст ошибки.
+
+### Задание 2. Фоновая задача в приложении
+
+В `routers/users.py` перенесите `track_registration` в `BackgroundTasks`.
+
+Приёмка: `check_jobs.py` показывает ответ регистрации быстрее 100 мс,
+а запись в `logs/analytics.jsonl` появляется через `ANALYTICS_DELAY_S` секунд.
+
+### Задание 3. Outbox, Kafka, ошибки и DLQ
+
+1. Реализуйте `publish_batch` в `jobs/outbox_relay.py`. Проверьте, что при остановленной Kafka
+   (`docker compose stop redpanda`) регистрация работает, а событие доходит после `docker compose start redpanda`.
+2. Сделайте `handle_event` в `jobs/consumer.py` идемпотентным через таблицу `processed_events`.
+3. Добавьте retry с exponential backoff и jitter для `TemporaryMailError` (`backoff_delay`, `handle_with_retry`).
+4. Отправляйте необработанные сообщения в `users.events.dlq` с причиной ошибки (`send_to_dlq`).
+
+Приёмка (`python check_jobs.py`): одно письмо на каждого пользователя, включая повторно опубликованное событие;
+для `@flaky.test` в логах три попытки; в DLQ ровно одно сообщение для `@fail.test`.
+В Redpanda Console события одного пользователя лежат в одной партиции.
+
+### Бонус
+
+Реализуйте `jobs/outbox_cleanup.py`: чистка опубликованных строк outbox под `pg_try_advisory_lock`.
+Запустите две копии одновременно: работу должна сделать только одна.
+
+## Семинар 7. Надёжность системы
+
+Сервис отдаёт метрики Prometheus на `GET /metrics`. Prometheus собирает их каждые 5 секунд,
+Grafana показывает дашборд «Семинар 7: надёжность». Для демо добавлены:
+
+- сервис-зависимость `dependency` (Docker, порт `8004`): иногда отвечает 503 и может тормозить;
+- `GET /demo/dependency` — вызов зависимости с ретраями, стратегия задаётся `RETRY_MODE` (`bad` или `good`);
+- `GET /demo/leak?kb=256` — искусственная утечка памяти, работает при `LEAK_ENABLED=1`;
+- нагрузочный тест `load/k6.js`, k6 запускается в Docker, устанавливать его не нужно.
+
+### Подготовка
+
+```sh
+python -m pip install -r requirements.txt
+docker compose up -d --wait
+python main.py
+```
+
+- Grafana: http://localhost:3000 (без логина), дашборд «Семинар 7: надёжность» открывается на главной.
+- Prometheus: http://localhost:9090, в Status → Targets цели `app` и `dependency` должны быть в состоянии UP.
+
+Сервис запущен локально, а Prometheus — в Docker и ходит к нему через `host.docker.internal:8003`.
+
+Нагрузка (сценарии `pool`, `pool_closed`, `dependency`, `leak`):
+
+```sh
+docker compose run --rm k6 run -e SCENARIO=pool /scripts/k6.js
+```
+
+Частоту и длительность можно поменять: `-e RATE=100 -e DURATION=2m`.
+
+### Ручки демо в `.env`
+
+| Переменная | Что делает | Применить |
+|---|---|---|
+| `DB_SLEEP_MS` | задержка каждого запроса к PostgreSQL | перезапустить сервис |
+| `PG_POOL_MAX` | размер пула PostgreSQL | перезапустить сервис |
+| `PG_POOL_ACQUIRE_TIMEOUT_S` | сколько ждать свободное соединение, `0` — бесконечно | перезапустить сервис |
+| `RETRY_MODE` | `bad` — мгновенные ретраи, `good` — с backoff | перезапустить сервис |
+| `LEAK_ENABLED` | включает `/demo/leak` | перезапустить сервис |
+| `DEPENDENCY_FAIL_RATE` | доля ответов 503 у зависимости | `docker compose up -d dependency` |
+| `DEPENDENCY_SLEEP_MS` | задержка ответа зависимости | `docker compose up -d dependency` |
+
+### Задание 1. RED-метрики
+
+Объявите метрики в `observability/metrics.py` и соберите их в `observability/middleware.py`:
+`http_requests_total`, `http_request_duration_seconds`, `http_in_flight_requests`.
+
+Приёмка: на дашборде появились RPS, доля 5xx и p50/p95/p99.
+Запросы к `/users/1`, `/users/2`, … не увеличивают панель «Временных рядов http_requests_total».
+
+### Задание 2. Насыщение пула
+
+Добавьте метрики пула в `get_pg_connection` (`clients/postgres.py`): `pg_pool_waiters`, `pg_pool_in_use`,
+`pg_pool_acquire_seconds`. Затем таймаут ожидания соединения из `PG_POOL_ACQUIRE_TIMEOUT_S`.
+
+Приёмка: при `DB_SLEEP_MS=200` и сценарии `pool` на дашборде занятые соединения упираются в размер пула,
+растёт число ожидающих и p99. С `PG_POOL_ACQUIRE_TIMEOUT_S=1` запросы перестают висеть и быстро получают ошибку.
+
+### Задание 3. Ретраи
+
+Реализуйте `backoff_delay` и `call_with_good_retries` в `services/dependency.py`:
+не больше `MAX_ATTEMPTS` попыток, только временные ошибки, exponential backoff с jitter, общий дедлайн `CALL_DEADLINE_S`.
+
+Приёмка: при `DEPENDENCY_FAIL_RATE=0.5` и сценарии `dependency` с `RETRY_MODE=good`
+ретраев в секунду и нагрузка на зависимость заметно меньше, чем с `RETRY_MODE=bad`.
+
+### Задание 4. Блокировка event loop
+
+В `dependency/main.py` задержка ответа сделана так, что блокирует event loop. Исправьте и пересоберите:
+`docker compose up -d --build dependency`.
+
+Приёмка: при `DEPENDENCY_SLEEP_MS=200` и `RATE=10` p50 зависимости около 200 мс, а не секунды.

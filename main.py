@@ -1,22 +1,17 @@
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse
-from clients.minio import ensure_minio_bucket
+import uvicorn
+from fastapi import Request, status
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+from application import app
+from observability.middleware import PrometheusMiddleware
+from routers.demo import router as demo_router
 from routers.profile import router as profile_router
 from routers.users import router as user_router, root_router
-import uvicorn
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    await ensure_minio_bucket()
-    yield
-
-
-app = FastAPI(lifespan=lifespan)
 logger = logging.getLogger(__name__)
 
 
@@ -38,6 +33,17 @@ async def handle_unexpected_error(request: Request, exc: Exception) -> JSONRespo
 async def root():
     return {'message': 'Hello World'}
 
+
+# Семинар 7: метрики для Prometheus.
+app.add_middleware(PrometheusMiddleware)
+
+
+@app.get('/metrics', include_in_schema=False)
+async def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+app.include_router(demo_router, prefix='/demo')
 app.include_router(profile_router, prefix='/profile')
 app.include_router(user_router, prefix='/users')
 app.include_router(root_router)

@@ -1,0 +1,9 @@
+# Семинар 5, задание 1. Добавьте строку через `crontab -e`, заменив путь на свой.
+# Формат: минута час день месяц день_недели команда
+#
+# Cron запускает команду с минимальным PATH и из домашней папки,
+# поэтому указываем полный путь к проекту и к python из .venv.
+* * * * * cd /ABSOLUTE/PATH/TO/auth && .venv/bin/python -m jobs.healthcheck >> logs/cron.log 2>&1
+#
+# Бонус: чистка outbox раз в 5 минут с distributed lock.
+# */5 * * * * cd /ABSOLUTE/PATH/TO/auth && .venv/bin/python -m jobs.outbox_cleanup >> logs/cron.log 2>&1

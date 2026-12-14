@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from models.users import UserModel
 from typing import Mapping
 from typing import Sequence
@@ -8,7 +8,7 @@ from repositories.users import UserRepository
 
 @dataclass(frozen=True)
 class UserService:
-    user_repo: UserRepository = UserRepository()
+    user_repo: UserRepository = field(default_factory=UserRepository)
 
     async def register(self, values: Mapping[str, Any]) -> UserModel:
         return await self.user_repo.create(**values)

@@ -13,13 +13,13 @@ def user_service() -> UserService:
     return UserService()
 
 
-def user_management_service() -> UserManagementService:
-    return UserManagementService()
-
-
-
-
 UserServiceDepend = Annotated[UserService, Depends(user_service)]
+
+
+def user_management_service(user_service: UserServiceDepend) -> UserManagementService:
+    return UserManagementService(user_service=user_service)
+
+
 UserManagementServiceDepend = Annotated[UserManagementService, Depends(user_management_service)]
 
 
