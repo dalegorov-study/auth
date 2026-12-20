@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from application import app
+from errors import UnauthorizedError
+from middleware.auth import AuthMiddleware, unauthorized_error_handler
 from observability.middleware import PrometheusMiddleware
 from routers.demo import router as demo_router
 from routers.profile import router as profile_router
@@ -33,6 +35,9 @@ async def handle_unexpected_error(request: Request, exc: Exception) -> JSONRespo
 async def root():
     return {'message': 'Hello World'}
 
+
+app.add_exception_handler(UnauthorizedError, unauthorized_error_handler)
+app.add_middleware(AuthMiddleware)
 
 # Семинар 7: метрики для Prometheus.
 app.add_middleware(PrometheusMiddleware)

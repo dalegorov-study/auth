@@ -1,3 +1,11 @@
+class UnauthorizedError(Exception):
+    ...
+
+
+class RefreshTokenNotFoundError(Exception):
+    ...
+
+
 class UserNotFoundError(Exception):
     ...
 

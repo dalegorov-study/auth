@@ -73,9 +73,13 @@ def main() -> None:
             time.sleep(12)
             print('\n=== 3. Удаление пользователей ===')
             for user in users:
+                session.post(
+                    f'{BASE_URL}/login',
+                    json={'email': user['email'], 'password': 'study-password'},
+                    timeout=TIMEOUT,
+                ).raise_for_status()
                 response = session.delete(
                     f'{BASE_URL}/users/{user["id"]}',
-                    cookies={'x-user-id': str(user['id'])},
                     timeout=TIMEOUT,
                 )
                 print(f'DELETE /users/{user["id"]} → {response.status_code}')
