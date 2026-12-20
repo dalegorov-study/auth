@@ -5,8 +5,10 @@ from uuid import uuid4
 
 import requests
 
+import settings
 
-BASE_URL = 'http://localhost:8000'
+
+BASE_URL = settings.SERVICE_URL
 TIMEOUT = 5
 
 
@@ -48,14 +50,15 @@ def main():
         print('\n=== 4. READ: получение пользователя по ID ===')
         check_response(session.get(f'{base_url}/users/{user_id}', timeout=TIMEOUT), 200)
 
-        print('\n=== 5. LOGIN: вход и сохранение cookie ===')
-        check_response(session.post(
+        print('\n=== 5. LOGIN: получение токенов ===')
+        login = session.post(
             f'{base_url}/login',
             json={'email': user['email'], 'password': password},
             timeout=TIMEOUT,
-        ), 200)
-        if session.cookies.get('x-user-id') != str(user_id):
-            raise RuntimeError('После входа не получена ожидаемая cookie x-user-id')
+        )
+        check_response(login, 200)
+        if not session.cookies.get('x-user-token') or not login.headers.get('x-refresh-token'):
+            raise RuntimeError('После входа не получены токены')
 
         print('\n=== 6. READ: получение текущего пользователя по cookie ===')
         current_user = check_response(
@@ -84,7 +87,7 @@ def main():
 
         print('\n=== 11. AUTH: некорректная cookie, ожидаем 401 ===')
         session.cookies.clear()
-        session.cookies.set('x-user-id', 'not-an-integer')
+        session.cookies.set('x-user-token', 'invalid')
         check_response(session.get(f'{base_url}/profile/', timeout=TIMEOUT), 401)
 
     print('\nВсе 11 запросов выполнены с ожидаемыми статусами.')

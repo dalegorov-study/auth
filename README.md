@@ -96,23 +96,23 @@ dotenv run --no-override -- pgmigrate -d db info
 
 ## Тесты
 
-Все тесты при активированном `.venv`, запущенных PostgreSQL, MongoDB, MinIO и Redis и применённых миграциях:
+Все тесты сервиса при активированном `.venv`, запущенных PostgreSQL, MongoDB, MinIO и Redis и применённых миграциях:
 
 ```sh
-python -m pytest
+python -m pytest tests
 ```
 
 
 Запустить интеграционные тесты:
 
 ```sh
-pytest -m integration
+pytest tests -m integration
 ```
 
-Юнит-тесты репозитория подменяют оба стораджа и запускаются без контейнеров:
+Юнит-тесты репозитория и проверки JWT запускаются без контейнеров:
 
 ```sh
-pytest -m "not integration"
+pytest tests -m "not integration"
 ```
 
 Тесты хранилища (`tests/test_postgres_storage.py`) учитывают существующих пользователей в БД.
@@ -123,6 +123,31 @@ HTTP-тесты (`tests/test_users.py`) пока ожидают пустую т�
 Тесты профиля (`tests/test_profiles.py`) проверяют создание, чтение, полную замену полей, удаление вместе с аккаунтом и ошибки HTTP-ручек с настоящими PostgreSQL и MongoDB.
 Тесты файлов (`tests/test_user_files.py`) проверяют сохранение JSON в MinIO, обработку дубликатов, список файлов пользователя и удаление.
 Тест в `tests/test_errors.py` проверяет, что ошибка удаления профиля не приводит к удалению аккаунта.
+
+## Авторизация
+
+Для входа и обновления токенов нужен Redis (`docker compose up -d --wait redis`).
+Ключ подписи JWT задаётся обязательной переменной окружения `JWT_SECRET`.
+
+1. Зарегистрируйтесь через `POST /users/` с полями `name`, `email` и `password`.
+2. Передайте `email` и `password` в `POST /login`. В ответе придут JWT пользователя в HttpOnly-cookie
+   `x-user-token` на сутки и токен обновления в заголовке `x-refresh-token` на двое суток.
+3. Для обновления передайте `x-refresh-token` в заголовке `POST /refresh_token`. Cookie для этого не нужна.
+   Redis хранит токен обновления с TTL. Команда `GETDEL` за один раз читает и удаляет его.
+   Если аккаунт активен, сервис выдаёт новую пару. Повторный запрос со старым токеном вернёт `401`.
+
+Кроме этих трёх ручек, без авторизации доступны `GET /users/`, `GET /users/{user_id}` и все ручки `/demo/*`.
+На остальных прикладных ручках middleware проверяет подпись, тип и срок действия JWT.
+Мониторинг (`GET /` и `GET /metrics`) и документация FastAPI доступны без входа.
+
+**Почему нельзя отозвать JWT досрочно?** При проверке токена пользователя сервис не обращается в Redis.
+Пока ключ подписи прежний, токен проходит проверку до `exp`, даже если удалить токен обновления.
+Отдельные операции по-прежнему проверяют существование и активность аккаунта.
+Для досрочного отзыва можно хранить в Redis идентификаторы действующих JWT (`jti`) с TTL до `exp`,
+проверять их на каждом запросе и удалять при отзыве доступа.
+
+Подпись защищает JWT от подмены. Содержимое payload открыто для чтения. Перехватив токен,
+злоумышленник видит `exp` и знает, сколько времени осталось для атаки. Передавайте токены по HTTPS.
 
 ## Расширенный профиль пользователя
 
@@ -142,7 +167,7 @@ MongoDB-типы используются только внутри сторад
 - `UserProfileService` работает только с профилями через `UserProfileRepository`.
 - `UserManagementService` вызывает оба сервиса: проверяет `is_active` перед чтением и сохранением профиля, а также управляет совместным удалением.
 
-Зависимость `CurrentUserDepend` читает ID из cookie и получает пользователя через `UserService`.
+Зависимость `CurrentUserDepend` берёт проверенный ID из `request.state.user_id` и получает пользователя через `UserService`.
 Обработчики получают готовый `UserModel` и передают его в менеджер, поэтому повторное чтение аккаунта не требуется.
 Отсутствующая или некорректная cookie даёт `401`, неизвестный пользователь — `404`.
 
@@ -152,7 +177,7 @@ MongoDB-типы используются только внутри сторад
 
 Обработчики профиля находятся в отдельном роутере `routers/profile.py`, подключённом с префиксом `/profile`.
 
-Ручки используют cookie `x-user-id`, которую устанавливает `/login`:
+Ручки используют cookie `x-user-token`, которую устанавливает `/login`:
 
 - `GET /profile/` — получить данные текущего аккаунта.
 - `GET /profile/details` — получить расширенный профиль. Если пользователь или профиль не найден, возвращается `404`.
@@ -186,20 +211,20 @@ MongoDB-типы используются только внутри сторад
 `DELETE /profile/files/{filename}` возвращает `204`, в том числе если файла уже нет.
 Передавайте имя файла без пути. Для неактивного аккаунта все три операции возвращают `403`.
 
-Подставьте ID своего активного пользователя вместо `123`:
+Сохраните значение cookie `x-user-token` из ответа `/login` в переменной `USER_TOKEN`.
 
 ```sh
-curl -X POST --cookie 'x-user-id=123' \
+curl -X POST --cookie "x-user-token=$USER_TOKEN" \
   -H 'Content-Type: application/json' \
   --data '{"filename":"settings.json","data":{"theme":"dark"}}' \
   http://localhost:8003/profile/files
 
-curl --cookie 'x-user-id=123' http://localhost:8003/profile/files
+curl --cookie "x-user-token=$USER_TOKEN" http://localhost:8003/profile/files
 
-curl -X DELETE --cookie 'x-user-id=123' http://localhost:8003/profile/files/settings.json
+curl -X DELETE --cookie "x-user-token=$USER_TOKEN" http://localhost:8003/profile/files/settings.json
 ```
 
-В S3 Manager откройте бакет `profile-files` и папку `user/123`. Ключ объекта имеет вид `user/{user_id}/{filename}`.
+В S3 Manager откройте бакет `profile-files` и папку `user/{user_id}`. Ключ объекта имеет вид `user/{user_id}/{filename}`.
 MinIO проверяет условие `If-None-Match: *` при записи. При конфликте сторадж поднимает `FileAlreadyExistsError`.
 
 ## Сервис

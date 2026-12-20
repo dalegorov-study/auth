@@ -31,17 +31,16 @@ def test_update_user_profile(
     app_client: TestClient,
     some_user: Mapping[str, Any],
 ):
-    cookies = {'x-user-id': str(some_user['id'])}
     expected_profile = {'user_id': some_user['id'], **RAW_PROFILE_DATA}
 
-    response = app_client.get('/profile/details', cookies=cookies)
+    response = app_client.get('/profile/details')
     assert response.status_code == HTTPStatus.NOT_FOUND
 
-    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA, cookies=cookies)
+    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA)
     assert response.status_code == HTTPStatus.OK
     assert response.json() == expected_profile
 
-    response = app_client.get('/profile/details', cookies=cookies)
+    response = app_client.get('/profile/details')
     assert response.status_code == HTTPStatus.OK
     assert response.json() == expected_profile
 
@@ -57,11 +56,11 @@ def test_update_user_profile(
         },
     }
     expected_profile = {'user_id': some_user['id'], **updated_profile}
-    response = app_client.put('/profile/details', json=updated_profile, cookies=cookies)
+    response = app_client.put('/profile/details', json=updated_profile)
     assert response.status_code == HTTPStatus.OK
     assert response.json() == expected_profile
 
-    response = app_client.get('/profile/details', cookies=cookies)
+    response = app_client.get('/profile/details')
     assert response.status_code == HTTPStatus.OK
     assert response.json() == expected_profile
 
@@ -72,13 +71,12 @@ def test_update_user_profile(
 @pytest.mark.parametrize('name', ['Иванов И.И.'])
 @pytest.mark.parametrize('password', ['qwerty'])
 def test_profile_reads_current_user_once(app_client: TestClient, some_user: Mapping[str, Any]):
-    headers = {'Cookie': f'x-user-id={some_user["id"]}'}
-    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA, headers=headers)
+    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA)
     assert response.status_code == HTTPStatus.OK
 
     current_user = UserModel(**some_user)
     with patch.object(UserService, 'get', AsyncMock(return_value=current_user)) as get_user:
-        response = app_client.get('/profile/details', headers=headers)
+        response = app_client.get('/profile/details')
 
     assert response.status_code == HTTPStatus.OK
     assert response.json() == {'user_id': current_user.id, **RAW_PROFILE_DATA}
@@ -94,16 +92,15 @@ async def test_inactive_user_cannot_access_profile(
     some_user: Mapping[str, Any],
     method: str,
 ):
-    headers = {'Cookie': f'x-user-id={some_user["id"]}'}
-    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA, headers=headers)
+    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA)
     assert response.status_code == HTTPStatus.OK
 
-    response = app_client.patch(f'/users/deactivate/{some_user["id"]}', headers=headers)
+    response = app_client.patch(f'/users/deactivate/{some_user["id"]}')
     assert response.status_code == HTTPStatus.OK
 
     profile_update = {**RAW_PROFILE_DATA, 'customization': {'theme': 'light', 'language': 'en'}}
     response = app_client.request(
-        method, '/profile/details', json=profile_update, headers=headers,
+        method, '/profile/details', json=profile_update,
     )
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json()['detail'] == 'Пользователь неактивен'
@@ -119,11 +116,10 @@ async def test_inactive_user_cannot_create_profile(
     app_client: TestClient,
     some_user: Mapping[str, Any],
 ):
-    headers = {'Cookie': f'x-user-id={some_user["id"]}'}
-    response = app_client.patch(f'/users/deactivate/{some_user["id"]}', headers=headers)
+    response = app_client.patch(f'/users/deactivate/{some_user["id"]}')
     assert response.status_code == HTTPStatus.OK
 
-    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA, headers=headers)
+    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA)
     assert response.status_code == HTTPStatus.FORBIDDEN
 
     with pytest.raises(UserProfileNotFoundError):
@@ -137,11 +133,10 @@ async def test_delete_user_removes_profile(
     app_client: TestClient,
     some_user: Mapping[str, Any],
 ):
-    headers = {'Cookie': f'x-user-id={some_user["id"]}'}
-    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA, headers=headers)
+    response = app_client.put('/profile/details', json=RAW_PROFILE_DATA)
     assert response.status_code == HTTPStatus.OK
 
-    response = app_client.delete(f'/users/{some_user["id"]}', headers=headers)
+    response = app_client.delete(f'/users/{some_user["id"]}')
     assert response.status_code == HTTPStatus.OK
 
     response = app_client.get(f'/users/{some_user["id"]}')
@@ -154,13 +149,14 @@ async def test_delete_user_removes_profile(
 @pytest.mark.parametrize('method', ['GET', 'PUT'])
 def test_profile_requires_existing_user(
     app_client: TestClient,
+    unknown_user_token: str,
     method: str,
 ):
     response = app_client.request(
         method,
         '/profile/details',
         json=RAW_PROFILE_DATA,
-        headers={'Cookie': 'x-user-id=0'},
+        headers={'Cookie': f'x-user-token={unknown_user_token}'},
     )
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.json()['detail'] == 'Пользователь 0 не найден'
@@ -188,7 +184,6 @@ def test_profile_requires_all_fields(
     response = app_client.put(
         '/profile/details',
         json=profile,
-        headers={'Cookie': f'x-user-id={some_user["id"]}'},
     )
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
@@ -205,6 +200,5 @@ def test_profile_requires_both_sections(
     response = app_client.put(
         '/profile/details',
         json=profile,
-        headers={'Cookie': f'x-user-id={some_user["id"]}'},
     )
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY

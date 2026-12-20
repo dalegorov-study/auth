@@ -36,12 +36,7 @@ def test_deactivate_user(
     app_client: TestClient,
     some_user: Mapping[str, Any]
 ):
-    update_response = app_client.patch(
-        f'/users/deactivate/{some_user["id"]}',
-        cookies={
-            'x-user-id': str(some_user['id'])
-        },
-    )
+    update_response = app_client.patch(f'/users/deactivate/{some_user["id"]}')
     assert update_response.status_code == HTTPStatus.OK, update_response.json()
 
     updated_user = update_response.json()
@@ -55,12 +50,7 @@ def test_delete_user(
     app_client: TestClient,
     some_user: Mapping[str, Any]
 ):
-    delete_response = app_client.delete(
-        f'/users/{some_user["id"]}',
-        cookies={
-            'x-user-id': str(some_user['id'])
-        }
-    )
+    delete_response = app_client.delete(f'/users/{some_user["id"]}')
     assert delete_response.status_code == HTTPStatus.OK, delete_response.json()
 
     deleted_user = delete_response.json()
@@ -74,7 +64,6 @@ def test_delete_user(
 @pytest.mark.parametrize('password', [PASSWORD])
 def test_user_cache_invalidation(app_client: TestClient, some_user: Mapping[str, Any]):
     user_id = some_user['id']
-    cookies = {'x-user-id': str(user_id)}
     key = f'user.{user_id}'
 
     redis = get_redis_client()
@@ -84,12 +73,12 @@ def test_user_cache_invalidation(app_client: TestClient, some_user: Mapping[str,
     assert app_client.get(f'/users/{user_id}').json()['is_active']
     assert 18 * 3600 - 1 <= portal.call(redis.ttl, key) <= 30 * 3600
 
-    assert app_client.patch(f'/users/deactivate/{user_id}', cookies=cookies).status_code == HTTPStatus.OK
+    assert app_client.patch(f'/users/deactivate/{user_id}').status_code == HTTPStatus.OK
     assert portal.call(redis.exists, key) == 0
     assert not app_client.get(f'/users/{user_id}').json()['is_active']
     assert portal.call(redis.exists, key) == 1
 
-    assert app_client.delete(f'/users/{user_id}', cookies=cookies).status_code == HTTPStatus.OK
+    assert app_client.delete(f'/users/{user_id}').status_code == HTTPStatus.OK
     assert portal.call(redis.exists, key) == 0
 
 
@@ -104,13 +93,9 @@ def test_get_many_users(
 
     users = get_users_response.json()
     assert len(users) == 1
+    assert 'password' not in users[0]
 
-    delete_response = app_client.delete(
-        f'/users/{some_user["id"]}',
-        cookies={
-            'x-user-id': str(some_user['id'])
-        },
-    )
+    delete_response = app_client.delete(f'/users/{some_user["id"]}')
     assert delete_response.status_code == HTTPStatus.OK, delete_response.json()
 
     get_users_response = app_client.get(f'/users')
@@ -126,12 +111,14 @@ def test_login_user(
     app_client: TestClient,
     some_user: Mapping[str, Any]
 ):
+    app_client.cookies.clear()
     login_response = app_client.post(f'/login', json=dict(
         email=some_user['email'],
         password=PASSWORD,
     ))
     assert login_response.status_code == HTTPStatus.OK
-    assert login_response.cookies.get('x-user-id') == str(some_user['id'])
+    assert login_response.cookies['x-user-token']
+    assert login_response.headers['x-refresh-token']
 
     logged_user = login_response.json()
     assert logged_user['id'] == some_user['id']
@@ -147,9 +134,7 @@ def test_get_profile(
     app_client: TestClient,
     some_user: Mapping[str, Any]
 ):
-    get_response = app_client.get('/profile/', cookies={
-        'x-user-id': str(some_user['id']),
-    })
+    get_response = app_client.get('/profile/')
     assert get_response.status_code == HTTPStatus.OK
 
     get_user = get_response.json()
@@ -182,7 +167,8 @@ def test_login_invalid_credentials(
     credentials[invalid_field] = 'invalid'
     response = app_client.post('/login', json=credentials)
     assert response.status_code == HTTPStatus.NOT_FOUND
-    assert 'x-user-id' not in response.cookies
+    assert 'x-user-token' not in response.cookies
+    assert 'x-refresh-token' not in response.headers
 
 
 def test_login_requires_email(app_client: TestClient):
@@ -191,7 +177,7 @@ def test_login_requires_email(app_client: TestClient):
 
 
 def test_user_ids_are_not_reused_after_deletion(app_client: TestClient):
-    user_ids = []
+    user_tokens = {}
 
     def create_user(name: str) -> int:
         response = app_client.post('/users/', json={
@@ -202,7 +188,8 @@ def test_user_ids_are_not_reused_after_deletion(app_client: TestClient):
         assert response.status_code == HTTPStatus.CREATED
         user_id = response.json()['id']
         assert type(user_id) is int
-        user_ids.append(user_id)
+        login = app_client.post('/login', json={'email': response.json()['email'], 'password': PASSWORD})
+        user_tokens[user_id] = login.cookies['x-user-token']
         return user_id
 
     try:
@@ -210,10 +197,7 @@ def test_user_ids_are_not_reused_after_deletion(app_client: TestClient):
         second_id = create_user('second')
         assert second_id > first_id
 
-        response = app_client.delete(
-            f'/users/{second_id}',
-            headers={'Cookie': f'x-user-id={second_id}'},
-        )
+        response = app_client.delete(f'/users/{second_id}')
         assert response.status_code == HTTPStatus.OK
 
         third_id = create_user('third')
@@ -225,10 +209,10 @@ def test_user_ids_are_not_reused_after_deletion(app_client: TestClient):
         users = app_client.get('/users/').json()
         assert {user['id'] for user in users} == {first_id, third_id}
     finally:
-        for user_id in user_ids:
+        for user_id, token in user_tokens.items():
             app_client.delete(
                 f'/users/{user_id}',
-                headers={'Cookie': f'x-user-id={user_id}'},
+                headers={'Cookie': f'x-user-token={token}'},
             )
 
 
@@ -242,22 +226,33 @@ def test_user_ids_are_not_reused_after_deletion(app_client: TestClient):
 def test_invalid_user_id_in_path(
     app_client: TestClient, some_user: Mapping[str, Any], method: str, path: str,
 ):
-    response = app_client.request(
-        method, path, headers={'Cookie': f'x-user-id={some_user["id"]}'},
-    )
+    response = app_client.request(method, path)
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+@pytest.mark.parametrize('name,password', [('Иванов И.И.', PASSWORD)])
+@pytest.mark.parametrize('cookie', ['', 'x-user-token=invalid'])
+def test_read_users_without_authorization(app_client: TestClient, some_user, cookie: str):
+    headers = {'Cookie': cookie}
+    assert some_user in app_client.get('/users/', headers=headers).json()
+    assert app_client.get(f'/users/{some_user["id"]}', headers=headers).json() == some_user
 
 
 @pytest.mark.parametrize(('method', 'path'), [
     ('GET', '/profile/'),
+    ('GET', '/profile/details'),
+    ('PUT', '/profile/details'),
+    ('GET', '/profile/files'),
+    ('POST', '/profile/files'),
+    ('DELETE', '/profile/files/example.json'),
     ('PATCH', '/users/deactivate/1'),
     ('DELETE', '/users/1'),
 ])
-@pytest.mark.parametrize('cookie', [None, '', 'not-an-integer'])
-def test_invalid_user_id_in_cookie(
+@pytest.mark.parametrize('cookie', [None, 'x-user-id=1', 'x-user-token=invalid'])
+def test_invalid_user_token(
     app_client: TestClient, method: str, path: str, cookie: str | None,
 ):
-    headers = {} if cookie is None else {'Cookie': f'x-user-id={cookie}'}
+    headers = {} if cookie is None else {'Cookie': cookie}
     response = app_client.request(method, path, headers=headers)
     assert response.status_code == HTTPStatus.UNAUTHORIZED
 
@@ -268,8 +263,8 @@ def test_invalid_user_id_in_cookie(
     ('PATCH', '/users/deactivate/0'),
     ('DELETE', '/users/0'),
 ])
-def test_unknown_user_id(app_client: TestClient, method: str, path: str):
-    response = app_client.request(method, path, headers={'Cookie': 'x-user-id=0'})
+def test_unknown_user_id(app_client: TestClient, unknown_user_token: str, method: str, path: str):
+    response = app_client.request(method, path, headers={'Cookie': f'x-user-token={unknown_user_token}'})
     assert response.status_code == HTTPStatus.NOT_FOUND
 
 
@@ -279,14 +274,13 @@ def test_unknown_user_id(app_client: TestClient, method: str, path: str):
     ('PATCH', '/users/deactivate/{user_id}'),
     ('DELETE', '/users/{user_id}'),
 ])
-def test_user_id_must_match_cookie(
+def test_user_id_must_match_token(
     app_client: TestClient, some_user: Mapping[str, Any], method: str, path: str,
 ):
     user_id = some_user['id']
     response = app_client.request(
         method,
         path.format(user_id=user_id + 1),
-        headers={'Cookie': f'x-user-id={user_id}'},
     )
     assert response.status_code == HTTPStatus.FORBIDDEN
 

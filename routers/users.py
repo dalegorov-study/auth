@@ -1,8 +1,10 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException, status, Response
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, status, Response
 from typing import Sequence
 from pydantic import BaseModel
+import settings
 from models.users import UserModel
 from dependencies import (
+    AuthServiceDepend,
     UserServiceDepend,
     UserManagementServiceDepend,
     CurrentUserDepend,
@@ -105,23 +107,39 @@ async def delete(
         )
 
 
+def _set_tokens(response: Response, user_token: str, refresh_token: str) -> None:
+    response.set_cookie(
+        key='x-user-token',
+        value=user_token,
+        httponly=True,
+        secure=settings.SERVICE_URL.startswith('https://'),
+    )
+    response.headers['x-refresh-token'] = refresh_token
+
+
 @root_router.post('/login')
 async def login(
     dto: LoginUserInDto,
     response: Response,
-    user_service: UserServiceDepend,
+    auth_service: AuthServiceDepend,
 ) -> UserModel:
     try:
-        user = await user_service.login(dto.email, dto.password)
-
-        response.set_cookie(
-            key="x-user-id",
-            value=str(user.id),
-        )
-
-        return user
+        user, user_token, refresh_token = await auth_service.login(dto.email, dto.password)
     except UserNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f'Логин или пароль не верны',
         )
+
+    _set_tokens(response, user_token, refresh_token)
+    return user
+
+
+@root_router.post('/refresh_token')
+async def refresh_token(
+    response: Response,
+    auth_service: AuthServiceDepend,
+    x_refresh_token: str = Header(default=''),
+) -> None:
+    user_token, refresh_token = await auth_service.refresh_token(x_refresh_token)
+    _set_tokens(response, user_token, refresh_token)
