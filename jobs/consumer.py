@@ -14,7 +14,7 @@ from aiokafka import AIOKafkaProducer, ConsumerRecord
 import settings
 from clients.kafka import get_kafka_consumer, get_kafka_producer
 from clients.mailer import send_welcome_email
-from clients.postgres import get_pg_connection
+from clients.postgres import get_pg_connection, postgres_lifespan
 
 
 MAX_ATTEMPTS = 3
@@ -86,6 +86,7 @@ async def process_message(
 
 async def main() -> None:
     async with (
+        postgres_lifespan(),
         get_pg_connection() as connection,
         get_kafka_producer() as dlq_producer,
         get_kafka_consumer(settings.USERS_TOPIC, settings.CONSUMER_GROUP) as consumer,

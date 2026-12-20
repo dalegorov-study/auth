@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
@@ -16,9 +16,9 @@ from services.users import UserService
 
 @dataclass(frozen=True)
 class UserManagementService:
-    user_service: UserService = UserService()
-    user_profile_service: UserProfileService = UserProfileService()
-    user_file_service: UserFileService = UserFileService()
+    user_service: UserService = field(default_factory=UserService)
+    user_profile_service: UserProfileService = field(default_factory=UserProfileService)
+    user_file_service: UserFileService = field(default_factory=UserFileService)
 
     async def get_profile(self, user: UserModel) -> UserProfileModel:
         self._check_user_is_active(user)

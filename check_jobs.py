@@ -16,7 +16,7 @@ from uuid import uuid4
 import requests
 
 import settings
-from clients.postgres import get_pg_connection
+from clients.postgres import get_pg_connection, postgres_lifespan
 
 
 BASE_URL = settings.SERVICE_URL.rstrip('/')
@@ -40,7 +40,7 @@ def register(session: requests.Session, email: str) -> dict:
 
 
 async def republish(user_id: int) -> None:
-    async with get_pg_connection() as connection:
+    async with postgres_lifespan(), get_pg_connection() as connection:
         await connection.execute(
             "UPDATE outbox SET published_at = NULL WHERE key = $1::TEXT",
             str(user_id),

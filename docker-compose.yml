@@ -15,6 +15,23 @@ services:
       timeout: 5s
       retries: 15
 
+  redis:
+    image: redis:latest
+    restart: always
+    command: ["redis-server", "--dir", "/data", "--save", "", "--databases", "${REDIS_DATABASES:-1}"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    environment:
+      REDIS_PORT: "6379"
+      REDIS_DATABASES: "${REDIS_DATABASES:-1}"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
   mongo:
     image: mongo:7.0
     restart: unless-stopped
@@ -126,6 +143,7 @@ services:
 
 volumes:
   pg_data:
+  redis_data:
   mongo_data:
   minio_data:
   redpanda_data:
