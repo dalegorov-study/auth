@@ -1,3 +1,9 @@
+import os
+
+# Семинар 5: в тестах не ждём искусственную задержку аналитики.
+# Задаётся до импорта settings: dotenv не перезаписывает уже заданные переменные.
+os.environ.setdefault('ANALYTICS_DELAY_S', '0')
+
 from typing import Any, Mapping, Generator
 from uuid import uuid4
 import pytest

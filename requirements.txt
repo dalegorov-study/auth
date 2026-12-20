@@ -11,3 +11,4 @@ yandex-pgmigrate
 pymongo==4.20.0
 python-dotenv[cli]==1.2.4
 aiobotocore==3.10.0
+aiokafka==0.12.0

@@ -211,3 +211,66 @@ docker compose down
 ```
 
 Данные PostgreSQL, MongoDB и MinIO в volumes сохраняются и будут доступны после следующего `docker compose up -d --wait`.
+
+## Семинар 5. Фоновые задачи
+
+Регистрация пользователя запускает три фоновых процесса:
+
+- аналитика после ответа клиенту (`BackgroundTasks`, задание 2);
+- событие `user.registered` пишется в таблицу `outbox` в одной транзакции с аккаунтом,
+  `jobs/outbox_relay.py` публикует его в Kafka (задание 3.1);
+- `jobs/consumer.py` читает топик и отправляет приветственное письмо (задания 3.2–3.4).
+
+Письма и аналитика фейковые: они пишутся в `logs/emails.jsonl` и `logs/analytics.jsonl`.
+Домен `@flaky.test` первые две попытки падает с временной ошибкой, `@fail.test` падает всегда.
+
+### Подготовка
+
+```sh
+python -m pip install -r requirements.txt
+docker compose up -d --wait
+sh docker/redpanda/create_topics.sh
+dotenv run --no-override -- pgmigrate -d db -t latest migrate
+python main.py
+```
+
+Kafka (Redpanda) доступна на `localhost:9092`, Redpanda Console на http://localhost:8080.
+Фоновые процессы запускаются в отдельных терминалах из корня проекта:
+
+```sh
+python -m jobs.outbox_relay
+python -m jobs.consumer
+```
+
+Сквозная проверка: `python check_jobs.py`.
+
+### Задание 1. Cron-мониторинг API
+
+Реализуйте `check` и `write_log` в `jobs/healthcheck.py` и поставьте скрипт в cron по примеру из `jobs/crontab.example`.
+
+Приёмка: в `logs/health.log` каждую минуту появляется строка с `latency_ms`.
+Если остановить сервис, в строке будут `"ok": false` и текст ошибки.
+
+### Задание 2. Фоновая задача в приложении
+
+В `routers/users.py` перенесите `track_registration` в `BackgroundTasks`.
+
+Приёмка: `check_jobs.py` показывает ответ регистрации быстрее 100 мс,
+а запись в `logs/analytics.jsonl` появляется через `ANALYTICS_DELAY_S` секунд.
+
+### Задание 3. Outbox, Kafka, ошибки и DLQ
+
+1. Реализуйте `publish_batch` в `jobs/outbox_relay.py`. Проверьте, что при остановленной Kafka
+   (`docker compose stop redpanda`) регистрация работает, а событие доходит после `docker compose start redpanda`.
+2. Сделайте `handle_event` в `jobs/consumer.py` идемпотентным через таблицу `processed_events`.
+3. Добавьте retry с exponential backoff и jitter для `TemporaryMailError` (`backoff_delay`, `handle_with_retry`).
+4. Отправляйте необработанные сообщения в `users.events.dlq` с причиной ошибки (`send_to_dlq`).
+
+Приёмка (`python check_jobs.py`): одно письмо на каждого пользователя, включая повторно опубликованное событие;
+для `@flaky.test` в логах три попытки; в DLQ ровно одно сообщение для `@fail.test`.
+В Redpanda Console события одного пользователя лежат в одной партиции.
+
+### Бонус
+
+Реализуйте `jobs/outbox_cleanup.py`: чистка опубликованных строк outbox под `pg_try_advisory_lock`.
+Запустите две копии одновременно: работу должна сделать только одна.
