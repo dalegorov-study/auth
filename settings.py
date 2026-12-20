@@ -39,3 +39,17 @@ MAIL_DELAY_S = float(os.getenv('MAIL_DELAY_S', '1'))
 
 # Все фоновые задачи пишут свои результаты сюда.
 LOGS_DIR = Path(__file__).with_name('logs')
+
+# Семинар 7. Ручки для демо надёжности: меняются в .env, нужен перезапуск сервиса.
+# Размер пула PostgreSQL и сколько ждать свободное соединение (0 — ждать бесконечно).
+PG_POOL_MAX = int(os.getenv('PG_POOL_MAX', '5'))
+PG_POOL_ACQUIRE_TIMEOUT_S = float(os.getenv('PG_POOL_ACQUIRE_TIMEOUT_S', '0'))
+# Искусственная задержка каждого запроса к PostgreSQL: демо насыщения пула.
+DB_SLEEP_MS = int(os.getenv('DB_SLEEP_MS', '0'))
+
+DEPENDENCY_URL = os.getenv('DEPENDENCY_URL', 'http://localhost:8004')
+# bad — мгновенные ретраи без паузы, good — ретраи с backoff и jitter (задание 3).
+RETRY_MODE = os.getenv('RETRY_MODE', 'bad')
+
+# Ручка /demo/leak работает, только если LEAK_ENABLED=1.
+LEAK_ENABLED = os.getenv('LEAK_ENABLED', '0') in ('1', 'true', 'True')

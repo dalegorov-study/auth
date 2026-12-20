@@ -280,3 +280,77 @@ python -m jobs.consumer
 
 Реализуйте `jobs/outbox_cleanup.py`: чистка опубликованных строк outbox под `pg_try_advisory_lock`.
 Запустите две копии одновременно: работу должна сделать только одна.
+
+## Семинар 7. Надёжность системы
+
+Сервис отдаёт метрики Prometheus на `GET /metrics`. Prometheus собирает их каждые 5 секунд,
+Grafana показывает дашборд «Семинар 7: надёжность». Для демо добавлены:
+
+- сервис-зависимость `dependency` (Docker, порт `8004`): иногда отвечает 503 и может тормозить;
+- `GET /demo/dependency` — вызов зависимости с ретраями, стратегия задаётся `RETRY_MODE` (`bad` или `good`);
+- `GET /demo/leak?kb=256` — искусственная утечка памяти, работает при `LEAK_ENABLED=1`;
+- нагрузочный тест `load/k6.js`, k6 запускается в Docker, устанавливать его не нужно.
+
+### Подготовка
+
+```sh
+python -m pip install -r requirements.txt
+docker compose up -d --wait
+python main.py
+```
+
+- Grafana: http://localhost:3000 (без логина), дашборд «Семинар 7: надёжность» открывается на главной.
+- Prometheus: http://localhost:9090, в Status → Targets цели `app` и `dependency` должны быть в состоянии UP.
+
+Сервис запущен локально, а Prometheus — в Docker и ходит к нему через `host.docker.internal:8003`.
+
+Нагрузка (сценарии `pool`, `pool_closed`, `dependency`, `leak`):
+
+```sh
+docker compose run --rm k6 run -e SCENARIO=pool /scripts/k6.js
+```
+
+Частоту и длительность можно поменять: `-e RATE=100 -e DURATION=2m`.
+
+### Ручки демо в `.env`
+
+| Переменная | Что делает | Применить |
+|---|---|---|
+| `DB_SLEEP_MS` | задержка каждого запроса к PostgreSQL | перезапустить сервис |
+| `PG_POOL_MAX` | размер пула PostgreSQL | перезапустить сервис |
+| `PG_POOL_ACQUIRE_TIMEOUT_S` | сколько ждать свободное соединение, `0` — бесконечно | перезапустить сервис |
+| `RETRY_MODE` | `bad` — мгновенные ретраи, `good` — с backoff | перезапустить сервис |
+| `LEAK_ENABLED` | включает `/demo/leak` | перезапустить сервис |
+| `DEPENDENCY_FAIL_RATE` | доля ответов 503 у зависимости | `docker compose up -d dependency` |
+| `DEPENDENCY_SLEEP_MS` | задержка ответа зависимости | `docker compose up -d dependency` |
+
+### Задание 1. RED-метрики
+
+Объявите метрики в `observability/metrics.py` и соберите их в `observability/middleware.py`:
+`http_requests_total`, `http_request_duration_seconds`, `http_in_flight_requests`.
+
+Приёмка: на дашборде появились RPS, доля 5xx и p50/p95/p99.
+Запросы к `/users/1`, `/users/2`, … не увеличивают панель «Временных рядов http_requests_total».
+
+### Задание 2. Насыщение пула
+
+Добавьте метрики пула в `get_pg_connection` (`clients/postgres.py`): `pg_pool_waiters`, `pg_pool_in_use`,
+`pg_pool_acquire_seconds`. Затем таймаут ожидания соединения из `PG_POOL_ACQUIRE_TIMEOUT_S`.
+
+Приёмка: при `DB_SLEEP_MS=200` и сценарии `pool` на дашборде занятые соединения упираются в размер пула,
+растёт число ожидающих и p99. С `PG_POOL_ACQUIRE_TIMEOUT_S=1` запросы перестают висеть и быстро получают ошибку.
+
+### Задание 3. Ретраи
+
+Реализуйте `backoff_delay` и `call_with_good_retries` в `services/dependency.py`:
+не больше `MAX_ATTEMPTS` попыток, только временные ошибки, exponential backoff с jitter, общий дедлайн `CALL_DEADLINE_S`.
+
+Приёмка: при `DEPENDENCY_FAIL_RATE=0.5` и сценарии `dependency` с `RETRY_MODE=good`
+ретраев в секунду и нагрузка на зависимость заметно меньше, чем с `RETRY_MODE=bad`.
+
+### Задание 4. Блокировка event loop
+
+В `dependency/main.py` задержка ответа сделана так, что блокирует event loop. Исправьте и пересоберите:
+`docker compose up -d --build dependency`.
+
+Приёмка: при `DEPENDENCY_SLEEP_MS=200` и `RATE=10` p50 зависимости около 200 мс, а не секунды.
